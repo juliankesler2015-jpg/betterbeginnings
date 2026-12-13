@@ -51,9 +51,11 @@ export function GameRoot() {
     setShowPauseSettings(false);
   }, []);
 
-  // Boot the engine once the canvas exists for the chosen world
+  // Boot the engine when a world is chosen. Keyed on `meta` only — NOT on
+  // `phase` — so the start→playing transition doesn't re-run this effect and
+  // dispose the freshly-started engine.
   useEffect(() => {
-    if (phase !== "starting" || !meta || !canvasRef.current) return;
+    if (!meta || !canvasRef.current) return;
     let disposed = false;
     const canvas = canvasRef.current;
     const game = new Game({ meta, canvas, onExit: () => exitToMenu() });
@@ -77,7 +79,7 @@ export function GameRoot() {
       game.dispose();
       gameRef.current = null;
     };
-  }, [phase, meta, exitToMenu]);
+  }, [meta, exitToMenu]);
 
   // Escape guard while settings opened from pause
   useEffect(() => {
@@ -93,9 +95,9 @@ export function GameRoot() {
 
   return (
     <div className="game-root">
-      {phase !== "menu" ? (
+      {meta ? (
         <>
-          <canvas key={meta?.id ?? "w"} ref={canvasRef} className="game-canvas" />
+          <canvas key={meta.id} ref={canvasRef} className="game-canvas" />
           {phase === "starting" ? <LoadingScreen /> : null}
           {phase === "playing" && game ? (
             <GameUI
@@ -222,7 +224,9 @@ function GameUI({
         <>
           <Hud game={game} />
           <SleepOverlay game={game} />
-          {clickHint ? <div className="hint-text">Click to capture the mouse</div> : null}
+          {clickHint ? (
+            <div className="hint-text">Click to capture the mouse (or drag to look)</div>
+          ) : null}
         </>
       );
   }

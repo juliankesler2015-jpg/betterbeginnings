@@ -452,6 +452,19 @@ export class Game {
     // settle player on ground
     const sy = this.world.surfaceY(Math.floor(this.player.x), Math.floor(this.player.z));
     if (this.player.y < sy + 1) this.player.y = sy + 1.2;
+    // safety: never start stuck inside solid blocks — lift to open air
+    const bx = Math.floor(this.player.x);
+    const bz = Math.floor(this.player.z);
+    const solidAt = (y: number): boolean => {
+      const id = this.world.getBlock(bx, y, bz);
+      const d = blockDef(id);
+      return id !== B.AIR && !!d && !d.fluid && !d.nonCollidable;
+    };
+    let py = Math.floor(this.player.y);
+    if (solidAt(py) || solidAt(py + 1)) {
+      while (py < WORLD_HEIGHT - 2 && (solidAt(py) || solidAt(py + 1))) py++;
+      this.player.y = py;
+    }
     this.store.set({ loading: false });
   }
 
@@ -607,9 +620,15 @@ export class Game {
   private onPointerLockChange = (): void => {
     this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
     this.store.set({ pointerLockActive: this.pointerLocked });
-    if (!this.pointerLocked && this.screen === "none") {
+    if (!this.pointerLocked && this.screen === "none" && !this.dragLook) {
       this.openPause();
     }
+  };
+
+  private onPointerLockError = (): void => {
+    // Embedded previews may block pointer lock — fall back to drag-look.
+    this.dragLook = true;
+    this.store.set({ pointerLockActive: false });
   };
 
   private onResize = (): void => {
@@ -629,6 +648,7 @@ export class Game {
     window.addEventListener("wheel", this.onWheel, { passive: false });
     window.addEventListener("contextmenu", this.onContextMenu);
     document.addEventListener("pointerlockchange", this.onPointerLockChange);
+    document.addEventListener("pointerlockerror", this.onPointerLockError);
     window.addEventListener("resize", this.onResize);
     window.addEventListener("beforeunload", this.beforeUnload);
   }
@@ -642,6 +662,7 @@ export class Game {
     window.removeEventListener("wheel", this.onWheel);
     window.removeEventListener("contextmenu", this.onContextMenu);
     document.removeEventListener("pointerlockchange", this.onPointerLockChange);
+    document.removeEventListener("pointerlockerror", this.onPointerLockError);
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("beforeunload", this.beforeUnload);
   }
