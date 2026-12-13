@@ -8,6 +8,12 @@
   font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;
   user-select: none;
   -webkit-user-select: none;
+  /* Stop mobile browsers from scrolling / pull-to-refresh / zooming the page
+     underneath the game. Controls opt back into drag with touch-action: none. */
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .game-canvas {
@@ -16,43 +22,315 @@
   width: 100%;
   height: 100%;
   display: block;
+  touch-action: none;
 }
 
 /* ---------- generic pixel UI ---------- */
 
+/* ---------- on-screen game controls ---------- */
+
+/*
+ * Stacking order inside .game-root. .game-controls deliberately does NOT
+ * create a stacking context (no z-index), so these children interleave with
+ * the HUD:
+ *   touch-look (3)  <  HUD / hotbar (4)  <  stick + action pad (20)
+ * The look layer has to stay *under* the HUD, otherwise it would swallow the
+ * hotbar taps that touch players need for switching items.
+ */
 .game-controls {
   position: absolute;
-  right: max(18px, env(safe-area-inset-right));
-  bottom: max(150px, calc(env(safe-area-inset-bottom) + 130px));
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
+  inset: 0;
+  pointer-events: none;
   touch-action: none;
 }
-.game-controls .control-button {
-  width: 72px;
-  min-height: 72px;
-  padding: 8px;
+
+.touch-look {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+.touch-look:active {
+  cursor: grabbing;
+}
+
+.controls-row {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  /*
+   * Stick bottom-left, pad bottom-right, both lifted above the hotbar band so
+   * the two never overlap. On a short landscape screen the HUD hotbar, the
+   * stats rows and the pad share the bottom edge, so the pad keeps clear of
+   * the centre third where the hotbar lives.
+   */
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom))
+    max(10px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+.controls-spacer {
+  display: none;
+}
+
+/* --- analog stick --- */
+
+.joystick {
+  position: relative;
+  flex: 0 0 auto;
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+.joystick-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.16), rgba(10, 12, 16, 0.42));
+  border: 3px solid rgba(255, 255, 255, 0.42);
+  box-shadow:
+    inset 0 0 22px rgba(0, 0, 0, 0.45),
+    0 4px 10px rgba(0, 0, 0, 0.35);
+}
+.joystick.is-dragging .joystick-ring {
+  border-color: rgba(255, 255, 255, 0.85);
+  background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.24), rgba(10, 12, 16, 0.5));
+}
+.joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 60px;
+  height: 60px;
+  margin: -30px 0 0 -30px;
+  border-radius: 50%;
+  background: linear-gradient(#dfe6ef, #8c98a8);
+  border: 3px solid #2a2f38;
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.5),
+    0 3px 8px rgba(0, 0, 0, 0.5);
+  transition: transform 0.09s ease-out;
+  pointer-events: none;
+}
+.joystick.is-dragging .joystick-knob {
+  transition: none;
+  background: linear-gradient(#f2f7ff, #9fb0c4);
+}
+.joystick-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -18px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: rgba(255, 255, 255, 0.75);
+  text-shadow: 1px 1px 0 #000;
+}
+
+/* --- action pad --- */
+
+/*
+ * Every button lives in its own cell and never grows past it. The earlier
+ * layout made the three main buttons larger than their grid cells, so they
+ * overlapped each other and the top-most one swallowed its neighbours' taps.
+ */
+.action-pad {
+  --btn: 60px;
+  display: grid;
+  grid-template-columns: repeat(3, var(--btn));
+  grid-auto-rows: var(--btn);
+  gap: 8px;
+  align-items: end;
+  justify-items: end;
+  pointer-events: none;
+}
+.action-pad .control-button {
+  pointer-events: auto;
+  width: var(--btn);
+  height: var(--btn);
+  min-height: 0;
+  padding: 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 2px;
+  border-radius: 14px;
+  font-size: 10px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
   touch-action: none;
-  font-size: 12px;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  background: linear-gradient(rgba(58, 64, 76, 0.92), rgba(30, 34, 42, 0.92));
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  color: #eef2f8;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.7);
 }
-.control-button[aria-pressed="true"] {
-  background: linear-gradient(#5e8a46, #3f6a2f);
-  outline: 2px solid #fff;
+/* The main three are round for thumb feel, but still fit their cells. */
+.action-pad .control-button.primary {
+  border-radius: calc(var(--btn) / 2);
+  font-size: 9px;
 }
-.control-button:focus-visible { outline: 3px solid #fff; }
+/*
+ * Top-right corner cluster (Fly / Inventory). Placed where a thumb never
+ * rests while playing, and clear of the bottom hotbar band.
+ */
+.corner-buttons {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  z-index: 20;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+.corner-buttons .control-button {
+  pointer-events: auto;
+  width: 50px;
+  height: 50px;
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border-radius: 12px;
+  font-size: 9px;
+  text-transform: uppercase;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  background: linear-gradient(rgba(58, 64, 76, 0.92), rgba(30, 34, 42, 0.92));
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  color: #eef2f8;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.7);
+}
+.corner-buttons .control-button.is-active,
+.corner-buttons .control-button[aria-pressed="true"] {
+  background: linear-gradient(rgba(110, 164, 84, 0.96), rgba(62, 108, 44, 0.96));
+  border-color: #fff;
+}
+.action-pad .control-button.is-active,
+.action-pad .control-button[aria-pressed="true"] {
+  background: linear-gradient(rgba(110, 164, 84, 0.96), rgba(62, 108, 44, 0.96));
+  border-color: #fff;
+  transform: scale(0.96);
+}
+.control-button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
 .control-hint {
-  max-width: 120px;
-  text-align: right;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  max-width: min(88vw, 460px);
+  text-align: center;
   color: #fff;
   font-size: 11px;
-  text-shadow: 1px 1px #000;
+  opacity: 0.85;
+  text-shadow: 1px 1px 0 #000;
+  pointer-events: none;
+}
+.control-hint-bottom {
+  top: 10px;
+}
+
+/*
+ * Phones + tablets (the `is-touch` class is set by GameRoot).
+ *
+ * Landscape is the normal way to play. There the stick and pad share the
+ * bottom edge with the HUD hotbar, so the controls claim a band in each
+ * bottom corner and the hotbar shrinks into the gap between them. Portrait
+ * has no width to spare, so the controls lift above the whole HUD stack.
+ */
+@media (max-height: 620px), (max-width: 900px) {
+  .is-touch .time-chip {
+    right: 10px;
+    top: calc(max(10px, env(safe-area-inset-top)) + 58px);
+  }
+  .is-touch .hotbar {
+    gap: 1px;
+    padding: 2px;
+  }
+  .is-touch .hotbar .slot {
+    --slot-size: min(9vw, 38px);
+  }
+  .is-touch .stats-bars {
+    width: min(94vw, 424px);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 620px) {
+  .is-touch .controls-row {
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+  .is-touch .hotbar {
+    /* Sit in the gap between the stick and the action pad. */
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .is-touch .hotbar .slot {
+    --slot-size: min(6.6vh, 40px);
+  }
+  .is-touch .stats-bars {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + min(6.6vh, 40px) + 14px);
+    width: min(48vw, 400px);
+  }
+  .is-touch .armor-row {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + min(6.6vh, 40px) + 32px);
+    width: min(48vw, 400px);
+  }
+  .is-touch .held-name {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + min(6.6vh, 40px) + 52px);
+  }
+  .is-touch .toast {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + min(6.6vh, 40px) + 80px);
+  }
+}
+
+/* Short landscape phones: shrink everything so it fits under ~400px height. */
+@media (orientation: landscape) and (max-height: 430px) {
+  .joystick {
+    width: 106px;
+    height: 106px;
+  }
+  .joystick-knob {
+    width: 50px;
+    height: 50px;
+    margin: -25px 0 0 -25px;
+  }
+  .joystick-hint {
+    display: none;
+  }
+  .action-pad {
+    --btn: 52px;
+    gap: 6px;
+  }
+  .action-pad .control-button {
+    border-radius: 12px;
+  }
+}
+
+/* Portrait phones: lift the controls clear of the hotbar and stat rows. */
+@media (orientation: portrait) {
+  .is-touch .controls-row {
+    padding-bottom: max(158px, calc(env(safe-area-inset-bottom) + 150px));
+  }
+  .is-touch .hotbar .slot {
+    --slot-size: min(10vw, 40px);
+  }
 }
 
 .pixel-panel {
@@ -124,8 +402,11 @@
 /* ---------- slots ---------- */
 
 .slot {
-  width: 44px;
-  height: 44px;
+  /* Size from a variable so narrow phones can shrink the hotbar below. */
+  --slot-size: 44px;
+  width: var(--slot-size);
+  height: var(--slot-size);
+  flex: 0 0 auto;
   background: rgba(0, 0, 0, 0.45);
   border: 2px solid;
   border-color: #37383c #6a6b70 #6a6b70 #37383c;
@@ -140,8 +421,8 @@
   background: rgba(255, 255, 255, 0.18);
 }
 .slot img {
-  width: 36px;
-  height: 36px;
+  width: 82%;
+  height: 82%;
   image-rendering: pixelated;
   pointer-events: none;
 }
@@ -203,6 +484,7 @@
 .hud {
   position: absolute;
   inset: 0;
+  z-index: 4;
   pointer-events: none;
   color: #fff;
 }

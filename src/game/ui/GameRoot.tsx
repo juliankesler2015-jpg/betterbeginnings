@@ -8,6 +8,7 @@ import { Game } from "../game";
 import { MainMenu } from "./MainMenu";
 import { Hud } from "./Hud";
 import { Controls } from "./Controls";
+import { isTouchUi } from "./touch";
 import {
   ChestScreen,
   CraftingScreen,
@@ -31,6 +32,7 @@ export function GameRoot() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gameRef = useRef<Game | null>(null);
   const [gameReady, setGameReady] = useState(0);
+  const [touchUi] = useState(isTouchUi);
 
   const persistSettings = useCallback((s: Settings) => {
     setSettings(s);
@@ -95,7 +97,10 @@ export function GameRoot() {
   const game = gameRef.current;
 
   return (
-    <div className="game-root">
+    <div
+      className={`game-root${touchUi ? " is-touch" : ""}`}
+      data-touch={touchUi ? "true" : "false"}
+    >
       {meta ? (
         <>
           <canvas key={meta.id} ref={canvasRef} className="game-canvas" />
@@ -147,8 +152,12 @@ function GameUI({
 }) {
   const s = useStore(game.store);
   const [clickHint, setClickHint] = useState(false);
+  // Pointer lock is a desktop-only concept; telling a phone to "click to
+  // capture the mouse" is nonsense, so never show that hint there.
+  const [touchUi] = useState(isTouchUi);
 
   useEffect(() => {
+    if (touchUi) return undefined;
     if (s.screen === "none" && !s.pointerLockActive && !s.dead) {
       const t = setTimeout(() => setClickHint(true), 600);
       return () => {
@@ -157,18 +166,24 @@ function GameUI({
     }
     setClickHint(false);
     return undefined;
-  }, [s.screen, s.pointerLockActive, s.dead, s.invVersion]);
+  }, [touchUi, s.screen, s.pointerLockActive, s.dead, s.invVersion]);
 
-  // Click-to-lock when playing
+  // Click-to-lock when playing (mouse only)
   useEffect(() => {
-    const onDown = () => {
+    if (touchUi) return undefined;
+    const onDown = (e: MouseEvent) => {
+      if (
+        (e as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } })
+          .sourceCapabilities?.firesTouchEvents
+      )
+        return;
       if (s.screen === "none" && !s.pointerLockActive && !s.dead) {
         game.requestLock();
       }
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
-  }, [game, s.screen, s.pointerLockActive, s.dead]);
+  }, [game, touchUi, s.screen, s.pointerLockActive, s.dead]);
 
   switch (s.screen) {
     case "inventory":

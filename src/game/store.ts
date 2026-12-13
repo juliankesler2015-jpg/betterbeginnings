@@ -19,6 +19,8 @@ export interface HudState {
   armorPoints: number;
   mode: GameMode;
   flying: boolean;
+  sneaking: boolean;
+  sprinting: boolean;
   hotbar: Array<ItemStack | null>;
   hotbarSel: number;
   invVersion: number;

@@ -125,9 +125,15 @@ export function Hud({ game }: { game: Game }) {
         </div>
       ) : null}
 
-      <div className="hotbar">
+      <div className="hotbar" role="toolbar" aria-label="Hotbar">
         {s.hotbar.map((stack, i) => (
-          <SlotStatic key={i} stack={stack} selected={i === s.hotbarSel} />
+          <SlotStatic
+            key={i}
+            stack={stack}
+            selected={i === s.hotbarSel}
+            onSelect={() => game.selectHotbar(i)}
+            index={i}
+          />
         ))}
       </div>
     </div>
@@ -137,18 +143,38 @@ export function Hud({ game }: { game: Game }) {
 function SlotStatic({
   stack,
   selected,
+  onSelect,
+  index,
 }: {
   stack: import("../inventory").ItemStack | null;
   selected: boolean;
+  onSelect: () => void;
+  index: number;
 }) {
+  // A button (not a div) so tapping a slot on a phone picks that item, and so
+  // keyboard users can reach the hotbar too.
   return (
-    <div className={`slot${selected ? " selected" : ""}`} style={{ cursor: "default" }}>
+    <button
+      type="button"
+      className={`slot${selected ? " selected" : ""}`}
+      style={{ cursor: "pointer" }}
+      aria-label={`Hotbar slot ${index + 1}`}
+      aria-pressed={selected}
+      onPointerDown={(e) => {
+        // Do not let the tap fall through to the look layer or lock the mouse.
+        e.stopPropagation();
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+    >
       {stack ? (
         <>
           <StackIcon stack={stack} />
           {stack.count > 1 ? <span className="count">{stack.count}</span> : null}
         </>
       ) : null}
-    </div>
+    </button>
   );
 }

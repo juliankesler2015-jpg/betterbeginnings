@@ -146,9 +146,24 @@ export class Game {
   // input
   private keys = new Set<string>();
   private jumpHeld = false;
+  /** Virtual analog stick, already in screen space (x right, y back), -1..1. */
+  private moveX = 0;
+  private moveY = 0;
+  /** Touch-only: digital buttons that behave like held keys. */
+  private touchSneak = false;
+  private touchSprint = false;
+  /**
+   * Touch look is applied inside the frame loop instead of in a DOM handler so
+   * a fast swipe that ends between frames still turns the camera the full
+   * distance. Accumulated deltas are consumed by the next update().
+   */
+  private lookDX = 0;
+  private lookDY = 0;
   private mouseLeft = false;
   private mouseRight = false;
   private rightRepeat = 0;
+  /** Whether holding "use" auto-repeats (mouse) or fires once (touch). */
+  private useRepeat = false;
   private pointerLocked = false;
   private dragLook = false;
   private lastMouseX = 0;
@@ -192,11 +207,18 @@ export class Game {
   private matWater: THREE.ShaderMaterial;
 
   private spawnTimer = MOB_SPAWN_INTERVAL;
+  /** Touch-first device: on-screen stick/buttons replace mouse look. */
+  readonly touchDevice: boolean;
 
   constructor(opts: GameOptions) {
     this.meta = opts.meta;
     this.onExit = opts.onExit;
     this.settings = loadSettings();
+    // Touch-first device: coarse pointer with no hoverable fine pointer. A
+    // touchscreen laptop still gets the mouse look it expects.
+    const mm = typeof window === "undefined" ? null : window.matchMedia?.bind(window);
+    this.touchDevice =
+      !!mm && !mm("(hover: hover) and (pointer: fine)").matches && mm("(pointer: coarse)").matches;
 
     const canvas = opts.canvas;
     this.renderer = new THREE.WebGLRenderer({
@@ -394,6 +416,8 @@ export class Game {
       armorPoints: 0,
       mode: this.player.mode,
       flying: this.player.flying,
+      sneaking: this.player.sneaking,
+      sprinting: this.player.sprinting,
       hotbar: this.player.inventory.slice(0, 9),
       hotbarSel: this.player.hotbarSel,
       invVersion: 0,
@@ -563,14 +587,106 @@ export class Game {
     this.keys.delete(e.code);
   };
 
+  // ------------------------------------------------------- touch/button API
+  // These are the entry points the on-screen controls call. They mirror what
+  // the keyboard and mouse do, so touch players get the same abilities.
+
+  /** Hold-to-jump. Also rises while flying (creative). */
   setJumpHeld(held: boolean): void {
-    this.jumpHeld = held && this.screen === "none" && !this.player.dead;
+    this.jumpHeld = !!held && !this.player.dead;
+  }
+
+  /** Hold-to-sneak: slow walking and no falling off edges. */
+  setSneakHeld(held: boolean): void {
+    this.touchSneak = !!held;
+  }
+
+  /** Hold-to-sprint (the game still requires forward movement + food). */
+  setSprintHeld(held: boolean): void {
+    this.touchSprint = !!held;
+  }
+
+  /** Analog stick: x right, y back, both -1..1. */
+  setMoveVector(x: number, y: number): void {
+    const m = Math.hypot(x, y);
+    if (m > 1) {
+      x /= m;
+      y /= m;
+    }
+    this.moveX = Math.abs(x) < 0.001 ? 0 : x;
+    this.moveY = Math.abs(y) < 0.001 ? 0 : y;
+  }
+
+  getMoveVector(): { x: number; y: number } {
+    return { x: this.moveX, y: this.moveY };
+  }
+
+  /**
+   * Feed camera-look movement (CSS pixels). Used by touch drag-look so the
+   * rotation is applied deterministically inside the frame loop.
+   */
+  addLookDelta(dx: number, dy: number, scale = 2): void {
+    const sens = 0.0022 * this.settings.sensitivity * scale;
+    this.lookDX += dx * sens;
+    this.lookDY += dy * sens;
+  }
+
+  /** Hold-to-mine / attack. */
+  setMineHeld(held: boolean): void {
+    if (held) {
+      if (this.screen !== "none" || this.player.dead) return;
+      this.mouseLeft = true;
+      this.swingT = 0;
+      this.tryAttack();
+    } else {
+      this.mouseLeft = false;
+      this.mining = false;
+      this.mineProgress = 0;
+    }
+  }
+
+  /**
+   * Hold-to-place / use item (eat, bow, hoe, interact).
+   *
+   * `repeat` is off for touch: a thumb resting on the button must place one
+   * block, not a tower of them. Eating and bow charging still continue while
+   * held because they are driven by state, not by the repeat timer.
+   */
+  setUseHeld(held: boolean, repeat = false): void {
+    if (held) {
+      if (this.screen !== "none" || this.player.dead) return;
+      this.useRepeat = repeat;
+      this.mouseRight = true;
+      this.rightRepeat = this.useRepeat ? 0.26 : Infinity;
+      this.tryPlaceOrUse();
+      this.useItemStart();
+    } else {
+      this.mouseRight = false;
+      this.useRepeat = false;
+      this.useItemEnd();
+    }
+  }
+
+  cycleHotbar(dir: number): void {
+    this.player.hotbarSel = (this.player.hotbarSel + dir + 9) % 9;
+    this.updateHudHotbar();
+  }
+
+  selectHotbar(index: number): void {
+    if (index < 0 || index > 8) return;
+    this.player.hotbarSel = index;
+    this.updateHudHotbar();
   }
 
   toggleFlight(): void {
     if (this.screen !== "none") return;
+    if (this.player.mode !== "creative" || this.player.dead) {
+      this.toast("Flight is only available in Creative mode");
+      return;
+    }
     this.player.toggleFlight();
     this.store.set({ flying: this.player.flying });
+    this.audio.play("click");
   }
 
   private onBlur = (): void => {
@@ -578,10 +694,19 @@ export class Game {
     this.keys.clear();
     this.mouseLeft = false;
     this.mouseRight = false;
+    this.moveX = 0;
+    this.moveY = 0;
+    this.touchSneak = false;
+    this.touchSprint = false;
+    this.lookDX = 0;
+    this.lookDY = 0;
   };
 
   private onMouseDown = (e: MouseEvent): void => {
     if (this.screen !== "none") return;
+    // Browsers synthesize mouse events after taps; the touch controls handle
+    // those, and reacting here would also trap the player in pointer lock.
+    if (this.isSyntheticTouch(e)) return;
     if (!this.pointerLocked && !this.dragLook) {
       this.requestLock();
       return;
@@ -591,12 +716,14 @@ export class Game {
       this.tryAttack();
     } else if (e.button === 2) {
       this.mouseRight = true;
+      this.useRepeat = true;
       this.rightRepeat = 0;
       this.useItemStart();
     }
   };
 
   private onMouseUp = (e: MouseEvent): void => {
+    if (this.isSyntheticTouch(e)) return;
     if (e.button === 0) {
       this.mouseLeft = false;
       this.mining = false;
@@ -607,8 +734,19 @@ export class Game {
     }
   };
 
+  private isSyntheticTouch(e: MouseEvent): boolean {
+    // Touch-first devices are handled entirely by the on-screen controls, and
+    // browsers that expose `sourceCapabilities` (not yet in the DOM typings)
+    // flag the mouse events they synthesize from taps.
+    if (this.touchDevice) return true;
+    const caps = (e as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } })
+      .sourceCapabilities;
+    return !!caps?.firesTouchEvents;
+  }
+
   private onMouseMove = (e: MouseEvent): void => {
     if (this.screen !== "none") return;
+    if (this.isSyntheticTouch(e)) return;
     const sens = 0.0022 * this.settings.sensitivity;
     if (this.pointerLocked) {
       const dx = e.movementX || 0;
@@ -629,9 +767,7 @@ export class Game {
   private onWheel = (e: WheelEvent): void => {
     if (this.screen !== "none") return;
     e.preventDefault();
-    const dir = e.deltaY > 0 ? 1 : -1;
-    this.player.hotbarSel = (this.player.hotbarSel + dir + 9) % 9;
-    this.updateHudHotbar();
+    this.cycleHotbar(e.deltaY > 0 ? 1 : -1);
   };
 
   private onContextMenu = (e: Event): void => {
@@ -691,6 +827,8 @@ export class Game {
   }
 
   requestLock(): void {
+    // Touch devices never use pointer lock: the screen is dragged to look.
+    if (this.touchDevice) return;
     try {
       const p = this.renderer.domElement.requestPointerLock() as unknown as
         Promise<void> | undefined;
@@ -797,9 +935,27 @@ export class Game {
   }
 
   pushScreen(): void {
-    this.jumpHeld = false;
+    // A screen opening means the world is no longer receiving input. Clear the
+    // held touch state too, otherwise the player keeps walking while reading
+    // the inventory (and the joystick knob stays stuck in the wrong place).
+    this.clearHeldInput();
     this.screenVersion++;
     this.store.set({ screen: this.screen, invVersion: this.screenVersion });
+  }
+
+  private clearHeldInput(): void {
+    this.jumpHeld = false;
+    this.moveX = 0;
+    this.moveY = 0;
+    this.touchSneak = false;
+    this.touchSprint = false;
+    this.mouseLeft = false;
+    this.mouseRight = false;
+    this.mining = false;
+    this.mineProgress = 0;
+    this.eatTimer = 0;
+    this.lookDX = 0;
+    this.lookDY = 0;
   }
 
   toast(msg: string): void {
@@ -916,15 +1072,30 @@ export class Game {
     }
     this.flash = Math.max(0, this.flash - dt * 3);
 
+    // Touch look accumulates between frames; apply it once per frame so fast
+    // swipes are never dropped.
+    if (this.lookDX !== 0 || this.lookDY !== 0) {
+      this.player.yaw -= this.lookDX;
+      this.player.pitch -= this.lookDY * (this.settings.invertY ? -1 : 1);
+      this.player.pitch = clamp(this.player.pitch, -Math.PI / 2 + 0.01, Math.PI / 2 - 0.01);
+      this.lookDX = 0;
+      this.lookDY = 0;
+    }
+
     // Input → player
+    const stick = this.touchDevice || this.moveX !== 0 || this.moveY !== 0;
     const input: PlayerInput = {
       forward: playing && this.keys.has("KeyW"),
       back: playing && this.keys.has("KeyS"),
       left: playing && this.keys.has("KeyA"),
       right: playing && this.keys.has("KeyD"),
       jump: playing && (this.keys.has("Space") || this.jumpHeld),
-      sneak: playing && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight")),
-      sprint: playing && (this.keys.has("ControlLeft") || this.keys.has("ControlRight")),
+      sneak:
+        playing && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.touchSneak),
+      sprint:
+        playing &&
+        (this.keys.has("ControlLeft") || this.keys.has("ControlRight") || this.touchSprint),
+      ...(stick ? { moveX: this.moveX, moveY: this.moveY } : {}),
     };
     const prevWater = this.player.inWater;
     if (playing && !this.player.dead) {
@@ -993,7 +1164,7 @@ export class Game {
     }
 
     // Right-click repeat (placing)
-    if (this.mouseRight && playing && !this.player.dead) {
+    if (this.mouseRight && this.useRepeat && playing && !this.player.dead) {
       this.rightRepeat -= dt;
       if (this.rightRepeat <= 0) {
         this.rightRepeat = 0.24;
@@ -2265,6 +2436,8 @@ export class Game {
       armorPoints: armor,
       mode: this.player.mode,
       flying: this.player.flying,
+      sneaking: this.player.sneaking,
+      sprinting: this.player.sprinting,
       hotbar: this.player.inventory.slice(0, 9),
       hotbarSel: this.player.hotbarSel,
       fps: this.fps,

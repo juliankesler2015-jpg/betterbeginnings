@@ -29,6 +29,45 @@ export interface PlayerInput {
   jump: boolean;
   sneak: boolean;
   sprint: boolean;
+  /**
+   * Analog stick override for movement, in "screen" space:
+   * x = +1 right, y = +1 back (push down), y = -1 forward (push up).
+   * Magnitude is clamped to 1 and scales walking speed, so a half-pushed
+   * joystick walks slowly. When present, moveX/moveY replace the digital
+   * forward/back/left/right flags entirely.
+   */
+  moveX?: number;
+  moveY?: number;
+}
+
+/**
+ * Collapse keyboard flags and/or an analog stick into a single unit-ish
+ * movement axis. Returns camera-relative *screen* axes: ax = right, az = back.
+ * `mag` is 0..1 so callers can scale speed by how far the stick is pushed;
+ * ax/az are already normalized to that magnitude.
+ */
+export function movementAxis(input: PlayerInput): { ax: number; az: number; mag: number } {
+  let ax = 0;
+  let az = 0;
+  if (input.moveX !== undefined || input.moveY !== undefined) {
+    ax = input.moveX ?? 0;
+    az = input.moveY ?? 0;
+    const m = Math.hypot(ax, az);
+    if (m > 1) {
+      ax /= m;
+      az /= m;
+    }
+    const mag = Math.min(1, m);
+    if (mag < 1e-3) return { ax: 0, az: 0, mag: 0 };
+    return { ax: ax / (mag || 1), az: az / (mag || 1), mag };
+  }
+  if (input.forward) az -= 1;
+  if (input.back) az += 1;
+  if (input.left) ax -= 1;
+  if (input.right) ax += 1;
+  const len = Math.hypot(ax, az);
+  if (len === 0) return { ax: 0, az: 0, mag: 0 };
+  return { ax: ax / len, az: az / len, mag: 1 };
 }
 
 export class Player {
@@ -112,6 +151,9 @@ export class Player {
   update(dt: number, world: World, input: PlayerInput): void {
     this.hurtTimer = Math.max(0, this.hurtTimer - dt);
     this.sneaking = input.sneak && !this.flying;
+    // PlayerInput carries the live sprint state so footstep/FOV/exhaustion all
+    // agree with it (keyboard Ctrl and the on-screen Sprint button both land here).
+    this.sprinting = input.sprint && !this.sneaking;
     const feet = world.getBlock(Math.floor(this.x), Math.floor(this.y + 0.1), Math.floor(this.z));
     const head = world.getBlock(
       Math.floor(this.x),
@@ -129,32 +171,25 @@ export class Player {
     }
 
     // --- Horizontal movement ---
+    const axis = movementAxis(input);
+    // Sneaking and swimming cap the stick, so the stick "analog" value is the
+    // fraction of full walk speed rather than an absolute velocity.
     let speed = WALK_SPEED;
     if (this.sneaking) speed = SNEAK_SPEED;
-    else if (this.sprinting && input.forward && this.food > 6) speed = SPRINT_SPEED;
+    else if (this.sprinting && axis.az < -0.05 && this.food > 6) speed = SPRINT_SPEED;
     if (this.inWater) speed *= 0.55;
     if (this.inLava) speed *= 0.35;
 
-    let ax = 0;
-    let az = 0;
-    if (input.forward) az -= 1;
-    if (input.back) az += 1;
-    if (input.left) ax -= 1;
-    if (input.right) ax += 1;
-    const len = Math.hypot(ax, az);
     let wishX = 0;
     let wishZ = 0;
-    if (len > 0) {
-      ax /= len;
-      az /= len;
+    if (axis.mag > 0) {
+      const { ax, az, mag } = axis;
       const sin = Math.sin(this.yaw);
       const cos = Math.cos(this.yaw);
       // Match the camera convention: forward = (-sin yaw, -cos yaw),
-      // right = (cos yaw, -sin yaw). W must always walk where you look.
-      wishX = ax * cos + az * sin;
-      wishZ = az * cos - ax * sin;
-      wishX *= speed;
-      wishZ *= speed;
+      // right = (cos yaw, -sin yaw). "Forward" must always walk where you look.
+      wishX = (ax * cos + az * sin) * speed * mag;
+      wishZ = (az * cos - ax * sin) * speed * mag;
     }
 
     const accel = this.onGround ? 14 : 3.2;
@@ -296,23 +331,15 @@ export class Player {
 
   private updateFlying(dt: number, world: World, input: PlayerInput): void {
     const speed = FLY_SPEED * (this.sprinting ? 1.9 : 1);
-    let ax = 0;
-    let az = 0;
-    if (input.forward) az -= 1;
-    if (input.back) az += 1;
-    if (input.left) ax -= 1;
-    if (input.right) ax += 1;
-    const len = Math.hypot(ax, az);
+    const axis = movementAxis(input);
     let wishX = 0;
     let wishZ = 0;
     let wishY = 0;
-    if (len > 0) {
-      ax /= len;
-      az /= len;
+    if (axis.mag > 0) {
       const sin = Math.sin(this.yaw);
       const cos = Math.cos(this.yaw);
-      wishX = (ax * cos + az * sin) * speed;
-      wishZ = (az * cos - ax * sin) * speed;
+      wishX = (axis.ax * cos + axis.az * sin) * speed * axis.mag;
+      wishZ = (axis.az * cos - axis.ax * sin) * speed * axis.mag;
     }
     if (input.jump) wishY = speed;
     if (input.sneak) wishY = -speed;
