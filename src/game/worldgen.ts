@@ -64,6 +64,10 @@ const CAVE_MAX_Y = 58;
 const CAVE_GAP_LOW = 10; // solid rock always left under low ground
 const CAVE_GAP_MOUNTAIN = 13; // ... and under mountains, to keep walls solid
 
+// Keep open meadows readable: a little tall grass and only occasional flowers.
+const TALL_GRASS_CHANCE = 0.05;
+const FLOWER_CHANCE = 0.008;
+
 export class WorldGen {
   readonly seed: number;
   private colCache = new Map<number, ColumnInfo>();
@@ -163,7 +167,8 @@ export class WorldGen {
     const warp = fbm2(this.sRiver ^ 0x5151, x * 0.004, z * 0.004, 2) * 55;
     const riverNoise = Math.abs(fbm2(this.sRiver, (x + warp) * 0.0016, (z - warp) * 0.0016, 3));
     const river = 1 - smoothstep(RIVER_WIDTH * 0.35, RIVER_WIDTH, riverNoise);
-    const riverStrength = river * smoothstep(0.25, 0.75, land) * smoothstep(0.4, 0.8, 1 - mountMask);
+    const riverStrength =
+      river * smoothstep(0.25, 0.75, land) * smoothstep(0.4, 0.8, 1 - mountMask);
     if (riverStrength > 0) {
       const target = RIVER_BED + (1 - river) * 2;
       height = height * (1 - riverStrength) + target * riverStrength;
@@ -245,12 +250,7 @@ export class WorldGen {
     return Math.min(height, maxNear + allowance);
   }
 
-  private pickBiome(
-    height: number,
-    temp: number,
-    moist: number,
-    mountMask: number,
-  ): BiomeId {
+  private pickBiome(height: number, temp: number, moist: number, mountMask: number): BiomeId {
     if (height <= SEA_LEVEL - 2) return Biome.OCEAN;
     // Rock above the treeline regardless of latitude, so peaks read as stone
     // rather than grass growing up a cliff.
@@ -312,8 +312,7 @@ export class WorldGen {
     if (height <= SEA_LEVEL + 3) return false;
     // Keep ocean-adjacent low ground solid too: a cave a few blocks inland
     // could otherwise undercut a beach.
-    const isMountain =
-      biome === Biome.MOUNTAINS || biome === Biome.SNOW || height > SEA_LEVEL + 20;
+    const isMountain = biome === Biome.MOUNTAINS || biome === Biome.SNOW || height > SEA_LEVEL + 20;
     const gap = isMountain ? CAVE_GAP_MOUNTAIN : CAVE_GAP_LOW;
     const ceiling = Math.min(CAVE_MAX_Y, height - gap);
     if (y > ceiling) return false;
@@ -659,9 +658,9 @@ export class WorldGen {
         const r = hash2(this.seed ^ 0xf10, wx, wz);
         const biome = biomes[lz * CHUNK_SIZE + lx]!;
         if (biome === Biome.PLAINS || biome === Biome.FOREST || biome === Biome.PINE_FOREST) {
-          if (r < 0.14) blocks[above] = B.TALL_GRASS;
-          else if (r < 0.16) blocks[above] = B.FLOWER_RED;
-          else if (r < 0.18) blocks[above] = B.FLOWER_YELLOW;
+          if (r < TALL_GRASS_CHANCE) blocks[above] = B.TALL_GRASS;
+          else if (r < TALL_GRASS_CHANCE + FLOWER_CHANCE) blocks[above] = B.FLOWER_RED;
+          else if (r < TALL_GRASS_CHANCE + FLOWER_CHANCE * 2) blocks[above] = B.FLOWER_YELLOW;
         }
       }
     }

@@ -310,8 +310,34 @@ const painters: Record<string, Painter> = {
         px(ctx, ox + x + (y > h - 4 ? (rng() > 0.6 ? 1 : 0) : 0), oy + TILE - 1 - y, col);
     }
   },
-  flower_red: flowerTile("#d43a2f", "#2f2f2f", 1131),
-  flower_yellow: flowerTile("#f2d33a", "#5a9a3c", 1132),
+  flower_red: flowerTile({
+    petal: "#d9444c",
+    petalHighlight: "#ffab9b",
+    petalShade: "#922a3b",
+    center: "#f5d35f",
+    centerHighlight: "#fff1a5",
+    centerShade: "#a7662c",
+    stem: "#4e8c39",
+    stemShade: "#316b2e",
+    leaf: "#5c9b40",
+    leafHighlight: "#a4ce69",
+    leafShade: "#376d33",
+    seed: 1131,
+  }),
+  flower_yellow: flowerTile({
+    petal: "#f0c642",
+    petalHighlight: "#fff09a",
+    petalShade: "#c57c32",
+    center: "#98582c",
+    centerHighlight: "#e69540",
+    centerShade: "#603e29",
+    stem: "#4e8c39",
+    stemShade: "#316b2e",
+    leaf: "#5c9b40",
+    leafHighlight: "#a4ce69",
+    leafShade: "#376d33",
+    seed: 1132,
+  }),
   torch: (ctx, ox, oy) => {
     ctx.clearRect(ox, oy, TILE, TILE);
     ctx.fillStyle = "#8a6d44";
@@ -520,30 +546,72 @@ function oreTile(base: string, variants: string[], ore: string, seed: number): P
   };
 }
 
-function flowerTile(petal: string, center: string, seed: number): Painter {
+interface FlowerPalette {
+  petal: string;
+  petalHighlight: string;
+  petalShade: string;
+  center: string;
+  centerHighlight: string;
+  centerShade: string;
+  stem: string;
+  stemShade: string;
+  leaf: string;
+  leafHighlight: string;
+  leafShade: string;
+  seed: number;
+}
+
+function flowerTile(palette: FlowerPalette): Painter {
   return (ctx, ox, oy) => {
     ctx.clearRect(ox, oy, TILE, TILE);
-    const rng = mulberry32(seed);
-    // stem
-    ctx.fillStyle = "#4e8a2e";
-    const stemX = 7 + Math.floor(rng() * 2);
-    for (let y = 8; y < 15; y++)
-      px(ctx, ox + stemX, oy + y, y === 9 || y === 12 ? "#5aa438" : "#4e8a2e");
-    px(ctx, ox + stemX - 1, oy + 11, "#5aa438");
-    px(ctx, ox + stemX + 1, oy + 9, "#4e8a2e");
-    // petals
-    const cx = ox + stemX;
-    const cy = oy + 5;
-    ctx.fillStyle = petal;
-    ctx.fillRect(cx - 2, cy - 2, 5, 5);
-    ctx.clearRect(cx - 1, cy - 1, 3, 3);
-    ctx.fillStyle = petal;
-    px(ctx, cx - 1, cy - 2, petal);
-    px(ctx, cx + 1, cy - 2, petal);
-    px(ctx, cx - 1, cy + 2, petal);
-    px(ctx, cx + 1, cy + 2, petal);
-    ctx.fillStyle = center;
-    px(ctx, cx, cy, center);
+    const rng = mulberry32(palette.seed);
+    const cx = 7 + Math.floor(rng() * 2);
+    const cy = 5;
+
+    // A narrow, shaded stalk with two little leaves makes the plant read at a glance.
+    ctx.fillStyle = palette.stemShade;
+    ctx.fillRect(ox + cx, oy + 8, 2, 8);
+    ctx.fillStyle = palette.stem;
+    ctx.fillRect(ox + cx, oy + 8, 1, 7);
+
+    ctx.fillStyle = palette.leafShade;
+    ctx.fillRect(ox + cx - 4, oy + 11, 4, 2);
+    ctx.fillRect(ox + cx - 3, oy + 10, 2, 1);
+    ctx.fillRect(ox + cx + 1, oy + 12, 4, 2);
+    ctx.fillRect(ox + cx + 2, oy + 11, 2, 1);
+    ctx.fillStyle = palette.leaf;
+    ctx.fillRect(ox + cx - 4, oy + 11, 3, 1);
+    ctx.fillRect(ox + cx + 1, oy + 12, 3, 1);
+    px(ctx, ox + cx - 3, oy + 10, palette.leafHighlight);
+    px(ctx, ox + cx + 2, oy + 11, palette.leafHighlight);
+
+    // Layered, softly scalloped petals give the tiny pixel-art bloom more shape
+    // and depth than a single flat square.
+    const petals: Array<[number, number, number, number]> = [
+      [cx - 1, cy - 4, 3, 4], // top
+      [cx + 1, cy - 1, 4, 3], // right
+      [cx - 1, cy + 1, 3, 4], // bottom
+      [cx - 4, cy - 1, 4, 3], // left
+      [cx - 3, cy - 3, 3, 3], // diagonal petals
+      [cx + 1, cy - 3, 3, 3],
+      [cx - 3, cy + 1, 3, 3],
+      [cx + 1, cy + 1, 3, 3],
+    ];
+    for (const [x, y, width, height] of petals) {
+      ctx.fillStyle = palette.petalShade;
+      ctx.fillRect(ox + x, oy + y, width, height);
+      ctx.fillStyle = palette.petal;
+      ctx.fillRect(ox + x + 1, oy + y, width - 2, height - 1);
+      ctx.fillStyle = palette.petalHighlight;
+      ctx.fillRect(ox + x + 1, oy + y, width - 2, 1);
+    }
+
+    // Warm, two-tone centers finish the poppy and dandelion differently.
+    ctx.fillStyle = palette.centerShade;
+    ctx.fillRect(ox + cx - 1, oy + cy - 1, 3, 3);
+    ctx.fillStyle = palette.center;
+    ctx.fillRect(ox + cx, oy + cy - 1, 2, 2);
+    px(ctx, ox + cx, oy + cy - 1, palette.centerHighlight);
   };
 }
 

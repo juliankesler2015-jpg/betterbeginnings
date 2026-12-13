@@ -10,7 +10,14 @@
 
 import { describe, expect, it } from "vitest";
 import { B } from "@/game/blocks";
-import { CHUNK_SIZE, SEA_LEVEL, WORLD_HEIGHT } from "@/game/constants";
+import {
+  blockIndex,
+  CHUNK_AREA,
+  CHUNK_SIZE,
+  CHUNK_VOLUME,
+  SEA_LEVEL,
+  WORLD_HEIGHT,
+} from "@/game/constants";
 import { World } from "@/game/world";
 import { Biome, WorldGen } from "@/game/worldgen";
 
@@ -46,7 +53,7 @@ function measureExposure(w: World, chunkRadius: number): Exposure {
   const size = (chunkRadius * 2 + 1) * CHUNK_SIZE;
   const x0 = -chunkRadius * CHUNK_SIZE;
   const z0 = -chunkRadius * CHUNK_SIZE;
-  const at = (x: number, y: number, z: number) => ((y * size + (z - z0)) * size + (x - x0));
+  const at = (x: number, y: number, z: number) => (y * size + (z - z0)) * size + (x - x0);
 
   const air = new Uint8Array(size * size * WORLD_HEIGHT);
   const top = new Int16Array(size * size);
@@ -80,7 +87,8 @@ function measureExposure(w: World, chunkRadius: number): Exposure {
     }
   }
   const emit = (x: number, y: number, z: number) => {
-    if (x < x0 || x >= x0 + size || z < z0 || z >= z0 + size || y < 0 || y >= WORLD_HEIGHT) return 0;
+    if (x < x0 || x >= x0 + size || z < z0 || z >= z0 + size || y < 0 || y >= WORLD_HEIGHT)
+      return 0;
     const i = at(x, y, z);
     if (!air[i] || seen[i]) return 0;
     seen[i] = 1;
@@ -245,6 +253,42 @@ describe("world generation quality", () => {
     // Every biome type must be reachable somewhere in this area except the
     // rarest two, which are checked loosely.
     expect(counts.size).toBeGreaterThanOrEqual(6);
+  });
+
+  it("keeps meadow flowers and tall grass sparse", () => {
+    const gen = new WorldGen(4242);
+    let grassColumns = 0;
+    let tallGrass = 0;
+    let flowers = 0;
+
+    // Sample enough neighboring chunks for a stable flora ratio without needing
+    // a full World (and its lighting pass).
+    for (let cx = -4; cx < 4; cx++) {
+      for (let cz = -4; cz < 4; cz++) {
+        const blocks = new Uint8Array(CHUNK_VOLUME);
+        const biomes = new Uint8Array(CHUNK_AREA);
+        const heights = new Uint8Array(CHUNK_AREA);
+        gen.generateChunkTerrain(cx, cz, blocks, biomes, heights);
+        gen.generateStructures(cx, cz, blocks, heights, biomes);
+
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+            const h = heights[lz * CHUNK_SIZE + lx]!;
+            if (blocks[blockIndex(lx, h, lz)] !== B.GRASS) continue;
+            grassColumns++;
+            const above = blocks[blockIndex(lx, h + 1, lz)];
+            if (above === B.TALL_GRASS) tallGrass++;
+            if (above === B.FLOWER_RED || above === B.FLOWER_YELLOW) flowers++;
+          }
+        }
+      }
+    }
+
+    expect(grassColumns).toBeGreaterThan(100);
+    expect(tallGrass).toBeGreaterThan(0);
+    expect(flowers).toBeGreaterThan(0);
+    expect(tallGrass / grassColumns).toBeLessThan(0.08);
+    expect(flowers / grassColumns).toBeLessThan(0.02);
   });
 
   it("keeps the ocean deep enough to read as ocean", () => {
