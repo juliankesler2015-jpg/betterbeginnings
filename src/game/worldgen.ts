@@ -67,6 +67,13 @@ const CAVE_GAP_MOUNTAIN = 13; // ... and under mountains, to keep walls solid
 export class WorldGen {
   readonly seed: number;
   private colCache = new Map<number, ColumnInfo>();
+  /** Memo for rawTerrain: the spire filter samples it 4x per high column. */
+  private rawCache = new Map<number, number>();
+  /**
+   * Memo for the cavern clustering field. It varies slowly with height, so a
+   * whole 6-block band shares one sample: same caves, a third of the noise.
+   */
+  private clusterCache = new Map<number, number>();
   /** Guard so a recursive neighbour sample can never re-enter computeColumn. */
   private inColumn = false;
 
@@ -181,8 +188,18 @@ export class WorldGen {
     return { height, biome, temp, moist, surface, subSurface, river };
   }
 
-  /** Raw terrain height before the spire filter (no rivers, no cache). */
+  /** Raw terrain height before the spire filter. Memoised: it is pure. */
   private rawTerrain(x: number, z: number): number {
+    const key = (((x & 0x3fffff) << 22) | (z & 0x3fffff)) & 0x7fffffff;
+    const hit = this.rawCache.get(key);
+    if (hit !== undefined) return hit;
+    const value = this.computeRawTerrain(x, z);
+    if (this.rawCache.size > 60000) this.rawCache.clear();
+    this.rawCache.set(key, value);
+    return value;
+  }
+
+  private computeRawTerrain(x: number, z: number): number {
     const continent = fbm2(this.sCont, x * 0.0032, z * 0.0032, 4);
     const land = smoothstep(-0.36, -0.02, continent);
     const coast = smoothstep(0.42, 0.62, land);
@@ -314,10 +331,23 @@ export class WorldGen {
 
     // Caverns: clustered, wide, and only in the middle depths.
     if (y < 12 || y > CAVE_MAX_Y - 8) return false;
-    const cluster = fbm3(this.sCaveCluster, x * 0.005, y * 0.007, z * 0.005, 2);
+    const cluster = this.clusterAt(x, y, z);
     if (cluster < 0.22) return false;
     const chamber = fbm3(this.sCaveA ^ 0x2b, x * 0.021, y * 0.03, z * 0.021, 2);
     return chamber > 0.52 - 0.06 * taper;
+  }
+
+  /** Cavern cluster field, sampled per 6-block vertical band. */
+  private clusterAt(x: number, y: number, z: number): number {
+    const band = y >> 3;
+    const key = ((((x & 0x3ff) << 10) | (z & 0x3ff)) << 6) | (band & 0x3f);
+    const hit = this.clusterCache.get(key);
+    if (hit !== undefined) return hit;
+    // Sample the middle of the band so the value is representative.
+    const v = fbm3(this.sCaveCluster, x * 0.005, (band * 8 + 4) * 0.007, z * 0.005, 2);
+    if (this.clusterCache.size > 80000) this.clusterCache.clear();
+    this.clusterCache.set(key, v);
+    return v;
   }
 
   /** Fill a chunk's base terrain (no structures yet). */
