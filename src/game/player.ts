@@ -142,8 +142,10 @@ export class Player {
       az /= len;
       const sin = Math.sin(this.yaw);
       const cos = Math.cos(this.yaw);
-      wishX = ax * cos - az * sin;
-      wishZ = ax * sin + az * cos;
+      // Match the camera convention: forward = (-sin yaw, -cos yaw),
+      // right = (cos yaw, -sin yaw). W must always walk where you look.
+      wishX = ax * cos + az * sin;
+      wishZ = az * cos - ax * sin;
       wishX *= speed;
       wishZ *= speed;
     }
@@ -302,8 +304,8 @@ export class Player {
       az /= len;
       const sin = Math.sin(this.yaw);
       const cos = Math.cos(this.yaw);
-      wishX = (ax * cos - az * sin) * speed;
-      wishZ = (ax * sin + az * cos) * speed;
+      wishX = (ax * cos + az * sin) * speed;
+      wishZ = (az * cos - ax * sin) * speed;
     }
     if (input.jump) wishY = speed;
     if (input.sneak) wishY = -speed;

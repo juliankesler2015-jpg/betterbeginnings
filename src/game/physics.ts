@@ -57,72 +57,92 @@ export function moveBox(
 ): MoveResult {
   const result: MoveResult = { onGround: false, hitX: false, hitY: false, hitZ: false };
   const EPS = 1e-4;
-
-  // --- Y axis ---
-  if (dy !== 0) {
-    const newY = box.minY + dy;
-    const test: AABB = { ...box, minY: newY, maxY: newY + (box.maxY - box.minY) };
-    if (collides(test, world)) {
-      if (dy < 0) {
-        box.minY = Math.floor(newY - EPS) + 1 + EPS;
-        box.maxY = box.minY + (test.maxY - test.minY);
-        result.onGround = true;
-      } else {
-        const top = box.maxY + dy;
-        box.maxY = Math.floor(top + EPS) - EPS;
-        box.minY = box.maxY - (test.maxY - test.minY);
-      }
-      result.hitY = true;
-    } else {
-      box.minY = newY;
-      box.maxY = newY + (box.maxY - box.minY);
-    }
-  }
-
-  // --- X axis ---
-  if (dx !== 0) {
-    if (sneaking && onGround && !hasSupportAt(world, box, dx, 0)) {
-      dx = 0;
-    } else {
-      const test: AABB = { ...box, minX: box.minX + dx, maxX: box.maxX + dx };
+  // Sub-step large movements so fast movers can never tunnel through blocks.
+  const maxD = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz));
+  const steps = Math.max(1, Math.ceil(maxD / 0.35));
+  const sx = dx / steps;
+  const sy = dy / steps;
+  const sz = dz / steps;
+  let ground = onGround;
+  for (let i = 0; i < steps; i++) {
+    // --- Y axis ---
+    if (sy !== 0) {
+      const testMinY = box.minY + sy;
+      const h = box.maxY - box.minY;
+      const test: AABB = { ...box, minY: testMinY, maxY: testMinY + h };
       if (collides(test, world)) {
-        if (dx > 0) {
-          box.minX = Math.floor(box.maxX + dx - EPS) - EPS;
-          box.maxX = box.minX + (test.maxX - test.minX);
-        } else {
-          box.maxX = Math.floor(box.minX + dx + EPS) + 1 + EPS;
-          box.minX = box.maxX - (test.maxX - test.minX);
+        // Bisect between the last free position and the colliding one: the box
+        // ends flush against the obstruction instead of inside it.
+        let lo = box.minY;
+        let hi = testMinY;
+        for (let k = 0; k < 10; k++) {
+          const mid = (lo + hi) / 2;
+          if (collides({ ...box, minY: mid, maxY: mid + h }, world)) hi = mid;
+          else lo = mid;
         }
-        dx = 0;
-        result.hitX = true;
+        box.minY = lo;
+        box.maxY = lo + h;
+        if (sy < 0) result.onGround = true;
+        result.hitY = true;
       } else {
-        box.minX = test.minX;
-        box.maxX = test.maxX;
+        box.minY = test.minY;
+        box.maxY = test.maxY;
       }
     }
-  }
 
-  // --- Z axis ---
-  if (dz !== 0) {
-    if (sneaking && onGround && !hasSupportAt(world, box, 0, dz)) {
-      dz = 0;
-    } else {
-      const test: AABB = { ...box, minZ: box.minZ + dz, maxZ: box.maxZ + dz };
-      if (collides(test, world)) {
-        if (dz > 0) {
-          box.minZ = Math.floor(box.maxZ + dz - EPS) - EPS;
-          box.maxZ = box.minZ + (test.maxZ - test.minZ);
-        } else {
-          box.maxZ = Math.floor(box.minZ + dz + EPS) + 1 + EPS;
-          box.minZ = box.maxZ - (test.maxZ - test.minZ);
-        }
-        dz = 0;
-        result.hitZ = true;
+    // --- X axis ---
+    if (sx !== 0) {
+      if (sneaking && ground && !hasSupportAt(world, box, sx, 0)) {
+        // blocked by sneak-edge protection; do not move on this axis
       } else {
-        box.minZ = test.minZ;
-        box.maxZ = test.maxZ;
+        const w = box.maxX - box.minX;
+        const testMinX = box.minX + sx;
+        const test: AABB = { ...box, minX: testMinX, maxX: testMinX + w };
+        if (collides(test, world)) {
+          let lo = box.minX;
+          let hi = testMinX;
+          for (let k = 0; k < 10; k++) {
+            const mid = (lo + hi) / 2;
+            if (collides({ ...box, minX: mid, maxX: mid + w }, world)) hi = mid;
+            else lo = mid;
+          }
+          box.minX = lo;
+          box.maxX = lo + w;
+          result.hitX = true;
+        } else {
+          box.minX = test.minX;
+          box.maxX = test.maxX;
+        }
       }
     }
+
+    // --- Z axis ---
+    if (sz !== 0) {
+      if (sneaking && ground && !hasSupportAt(world, box, 0, sz)) {
+        // blocked by sneak-edge protection; do not move on this axis
+      } else {
+        const d = box.maxZ - box.minZ;
+        const testMinZ = box.minZ + sz;
+        const test: AABB = { ...box, minZ: testMinZ, maxZ: testMinZ + d };
+        if (collides(test, world)) {
+          let lo = box.minZ;
+          let hi = testMinZ;
+          for (let k = 0; k < 10; k++) {
+            const mid = (lo + hi) / 2;
+            if (collides({ ...box, minZ: mid, maxZ: mid + d }, world)) hi = mid;
+            else lo = mid;
+          }
+          box.minZ = lo;
+          box.maxZ = lo + d;
+          result.hitZ = true;
+        } else {
+          box.minZ = test.minZ;
+          box.maxZ = test.maxZ;
+        }
+      }
+    }
+
+    ground = result.onGround;
   }
 
   // Ground check: is there something solid just below?

@@ -332,6 +332,8 @@ export class Game {
       uniforms: this.sharedUniforms,
       vertexShader,
       fragmentShader: fragBase,
+      // Render every face from both sides so no block side is ever culled.
+      side: THREE.DoubleSide,
     });
     this.matCutout = new THREE.ShaderMaterial({
       uniforms: { ...this.sharedUniforms, uAlphaTest: { value: 0.5 } },
