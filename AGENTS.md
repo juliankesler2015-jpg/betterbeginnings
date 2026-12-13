@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+- On-screen controls live in `src/game/ui/Controls.tsx` and call Game input methods, not synthetic keyboard events, so pointer and keyboard input remain independent.
+- Flight toggles use `Player.toggleFlight()` to enforce Creative-only flight consistently across input sources.

@@ -145,6 +145,7 @@ export class Game {
 
   // input
   private keys = new Set<string>();
+  private jumpHeld = false;
   private mouseLeft = false;
   private mouseRight = false;
   private rightRepeat = 0;
@@ -392,6 +393,7 @@ export class Game {
       air: this.player.air,
       armorPoints: 0,
       mode: this.player.mode,
+      flying: this.player.flying,
       hotbar: this.player.inventory.slice(0, 9),
       hotbarSel: this.player.hotbarSel,
       invVersion: 0,
@@ -506,6 +508,7 @@ export class Game {
     const targetEl = e.target as HTMLElement | null;
     if (targetEl && (targetEl.tagName === "INPUT" || targetEl.tagName === "TEXTAREA")) return;
     const key = e.code;
+    if (key === "Space" && this.screen === "none") e.preventDefault();
     if (e.repeat) return;
     // Screen keys
     if (key === "Escape") {
@@ -518,7 +521,7 @@ export class Game {
       return;
     }
     if (
-      key === "KeyE" &&
+      (key === "KeyE" || key === "Tab") &&
       (this.screen === "none" || this.screen === "inventory" || this.screen === "crafting")
     ) {
       e.preventDefault();
@@ -545,13 +548,12 @@ export class Game {
       this.dropHeld();
     }
     if (key === "KeyF" && this.player.mode === "creative") {
-      this.player.flying = !this.player.flying;
+      this.toggleFlight();
     }
     if (key === "Space") {
       const now = performance.now();
       if (this.player.mode === "creative" && now - this.lastSpaceTap < 280) {
-        this.player.flying = !this.player.flying;
-        this.player.velY = 0;
+        this.toggleFlight();
       }
       this.lastSpaceTap = now;
     }
@@ -559,6 +561,23 @@ export class Game {
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
+  };
+
+  setJumpHeld(held: boolean): void {
+    this.jumpHeld = held && this.screen === "none" && !this.player.dead;
+  }
+
+  toggleFlight(): void {
+    if (this.screen !== "none") return;
+    this.player.toggleFlight();
+    this.store.set({ flying: this.player.flying });
+  }
+
+  private onBlur = (): void => {
+    this.jumpHeld = false;
+    this.keys.clear();
+    this.mouseLeft = false;
+    this.mouseRight = false;
   };
 
   private onMouseDown = (e: MouseEvent): void => {
@@ -643,6 +662,7 @@ export class Game {
 
   private bindEvents(): void {
     window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("blur", this.onBlur);
     window.addEventListener("keyup", this.onKeyUp);
     window.addEventListener("mousedown", this.onMouseDown);
     window.addEventListener("mouseup", this.onMouseUp);
@@ -657,6 +677,7 @@ export class Game {
 
   private unbindEvents(): void {
     window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("blur", this.onBlur);
     window.removeEventListener("keyup", this.onKeyUp);
     window.removeEventListener("mousedown", this.onMouseDown);
     window.removeEventListener("mouseup", this.onMouseUp);
@@ -776,6 +797,7 @@ export class Game {
   }
 
   pushScreen(): void {
+    this.jumpHeld = false;
     this.screenVersion++;
     this.store.set({ screen: this.screen, invVersion: this.screenVersion });
   }
@@ -900,7 +922,7 @@ export class Game {
       back: playing && this.keys.has("KeyS"),
       left: playing && this.keys.has("KeyA"),
       right: playing && this.keys.has("KeyD"),
-      jump: playing && this.keys.has("Space"),
+      jump: playing && (this.keys.has("Space") || this.jumpHeld),
       sneak: playing && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight")),
       sprint: playing && (this.keys.has("ControlLeft") || this.keys.has("ControlRight")),
     };
@@ -2242,6 +2264,7 @@ export class Game {
       air: this.player.air,
       armorPoints: armor,
       mode: this.player.mode,
+      flying: this.player.flying,
       hotbar: this.player.inventory.slice(0, 9),
       hotbarSel: this.player.hotbarSel,
       fps: this.fps,

@@ -7,6 +7,7 @@ import { loadSettings, saveSettings, type Settings } from "../settings";
 import { Game } from "../game";
 import { MainMenu } from "./MainMenu";
 import { Hud } from "./Hud";
+import { Controls } from "./Controls";
 import {
   ChestScreen,
   CraftingScreen,
@@ -224,6 +225,7 @@ function GameUI({
         <>
           <Hud game={game} />
           <SleepOverlay game={game} />
+          <Controls game={game} />
           {clickHint ? (
             <div className="hint-text">Click to capture the mouse (or drag to look)</div>
           ) : null}

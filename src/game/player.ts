@@ -102,6 +102,13 @@ export class Player {
     return { x: -Math.sin(this.yaw) * cp, y: Math.sin(this.pitch), z: -Math.cos(this.yaw) * cp };
   }
 
+  toggleFlight(): void {
+    if (this.mode !== "creative" || this.dead) return;
+    this.flying = !this.flying;
+    this.velY = 0;
+    this.fallDist = 0;
+  }
+
   update(dt: number, world: World, input: PlayerInput): void {
     this.hurtTimer = Math.max(0, this.hurtTimer - dt);
     this.sneaking = input.sneak && !this.flying;
@@ -319,7 +326,7 @@ export class Player {
     this.x = (box.minX + box.maxX) / 2;
     this.y = box.minY;
     this.z = (box.minZ + box.maxZ) / 2;
-    if (res.onGround && !input.jump) {
+    if (res.onGround && this.velY < 0 && !input.jump) {
       this.flying = false;
     }
     this.fallDist = 0;

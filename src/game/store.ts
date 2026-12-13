@@ -18,6 +18,7 @@ export interface HudState {
   air: number;
   armorPoints: number;
   mode: GameMode;
+  flying: boolean;
   hotbar: Array<ItemStack | null>;
   hotbarSel: number;
   invVersion: number;
