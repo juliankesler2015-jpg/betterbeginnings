@@ -1,0 +1,299 @@
+// Physics: swept AABB vs voxel collision and DDA voxel raycasting.
+
+import { blockDef } from "./blocks";
+import { WORLD_HEIGHT } from "./constants";
+import type { World } from "./world";
+
+export interface AABB {
+  minX: number;
+  minY: number;
+  minZ: number;
+  maxX: number;
+  maxY: number;
+  maxZ: number;
+}
+
+export interface PhysicsWorld {
+  getBlock(x: number, y: number, z: number): number;
+}
+
+export function boxIntersectsWorld(a: AABB, w: PhysicsWorld): boolean {
+  for (let x = Math.floor(a.minX); x <= Math.floor(a.maxX); x++) {
+    for (let y = Math.floor(a.minY); y <= Math.floor(a.maxY); y++) {
+      for (let z = Math.floor(a.minZ); z <= Math.floor(a.maxZ); z++) {
+        if (y < 0 || y >= WORLD_HEIGHT) continue;
+        if (isSolidAt(w, x, y, z)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function isSolidAt(w: PhysicsWorld, x: number, y: number, z: number): boolean {
+  const id = w.getBlock(x, y, z);
+  return !!blockDef(id)?.solid;
+}
+
+export interface MoveResult {
+  onGround: boolean;
+  hitX: boolean;
+  hitY: boolean;
+  hitZ: boolean;
+}
+
+/**
+ * Move an AABB by delta with per-axis collision resolution.
+ * Mutates box; returns flags. `canStepSneak` callback lets sneaking stop
+ * before falling off edges (checked before X/Z moves).
+ */
+export function moveBox(
+  world: PhysicsWorld,
+  box: AABB,
+  dx: number,
+  dy: number,
+  dz: number,
+  onGround: boolean,
+  sneaking = false,
+): MoveResult {
+  const result: MoveResult = { onGround: false, hitX: false, hitY: false, hitZ: false };
+  const EPS = 1e-4;
+
+  // --- Y axis ---
+  if (dy !== 0) {
+    const newY = box.minY + dy;
+    const test: AABB = { ...box, minY: newY, maxY: newY + (box.maxY - box.minY) };
+    if (collides(test, world)) {
+      if (dy < 0) {
+        box.minY = Math.floor(newY - EPS) + 1 + EPS;
+        box.maxY = box.minY + (test.maxY - test.minY);
+        result.onGround = true;
+      } else {
+        const top = box.maxY + dy;
+        box.maxY = Math.floor(top + EPS) - EPS;
+        box.minY = box.maxY - (test.maxY - test.minY);
+      }
+      result.hitY = true;
+    } else {
+      box.minY = newY;
+      box.maxY = newY + (box.maxY - box.minY);
+    }
+  }
+
+  // --- X axis ---
+  if (dx !== 0) {
+    if (sneaking && onGround && !hasSupportAt(world, box, dx, 0)) {
+      dx = 0;
+    } else {
+      const test: AABB = { ...box, minX: box.minX + dx, maxX: box.maxX + dx };
+      if (collides(test, world)) {
+        if (dx > 0) {
+          box.minX = Math.floor(box.maxX + dx - EPS) - EPS;
+          box.maxX = box.minX + (test.maxX - test.minX);
+        } else {
+          box.maxX = Math.floor(box.minX + dx + EPS) + 1 + EPS;
+          box.minX = box.maxX - (test.maxX - test.minX);
+        }
+        dx = 0;
+        result.hitX = true;
+      } else {
+        box.minX = test.minX;
+        box.maxX = test.maxX;
+      }
+    }
+  }
+
+  // --- Z axis ---
+  if (dz !== 0) {
+    if (sneaking && onGround && !hasSupportAt(world, box, 0, dz)) {
+      dz = 0;
+    } else {
+      const test: AABB = { ...box, minZ: box.minZ + dz, maxZ: box.maxZ + dz };
+      if (collides(test, world)) {
+        if (dz > 0) {
+          box.minZ = Math.floor(box.maxZ + dz - EPS) - EPS;
+          box.maxZ = box.minZ + (test.maxZ - test.minZ);
+        } else {
+          box.maxZ = Math.floor(box.minZ + dz + EPS) + 1 + EPS;
+          box.minZ = box.maxZ - (test.maxZ - test.minZ);
+        }
+        dz = 0;
+        result.hitZ = true;
+      } else {
+        box.minZ = test.minZ;
+        box.maxZ = test.maxZ;
+      }
+    }
+  }
+
+  // Ground check: is there something solid just below?
+  const probe: AABB = { ...box, minY: box.minY - 0.05, maxY: box.minY + EPS };
+  if (collides(probe, world)) result.onGround = true;
+  return result;
+}
+
+/** Would moving by (dx, dz) put the box over empty space (no ground)? */
+function hasSupportAt(world: PhysicsWorld, box: AABB, dx: number, dz: number): boolean {
+  const test: AABB = {
+    minX: box.minX + dx,
+    maxX: box.maxX + dx,
+    minY: box.minY - 0.1,
+    maxY: box.minY,
+    minZ: box.minZ + dz,
+    maxZ: box.maxZ + dz,
+  };
+  return collides(test, world);
+}
+
+function collides(box: AABB, world: PhysicsWorld): boolean {
+  const x0 = Math.floor(box.minX + 1e-6);
+  const x1 = Math.floor(box.maxX - 1e-6);
+  const y0 = Math.floor(box.minY + 1e-6);
+  const y1 = Math.floor(box.maxY - 1e-6);
+  const z0 = Math.floor(box.minZ + 1e-6);
+  const z1 = Math.floor(box.maxZ - 1e-6);
+  for (let x = x0; x <= x1; x++) {
+    for (let y = y0; y <= y1; y++) {
+      for (let z = z0; z <= z1; z++) {
+        if (y < 0 || y >= WORLD_HEIGHT) continue;
+        if (isSolidAt(world, x, y, z)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function boxesOverlap(a: AABB, b: AABB): boolean {
+  return (
+    a.minX < b.maxX &&
+    a.maxX > b.minX &&
+    a.minY < b.maxY &&
+    a.maxY > b.minY &&
+    a.minZ < b.maxZ &&
+    a.maxZ > b.minZ
+  );
+}
+
+export function boxFor(x: number, y: number, z: number, w: number, h: number): AABB {
+  return {
+    minX: x - w / 2,
+    minY: y,
+    minZ: z - w / 2,
+    maxX: x + w / 2,
+    maxY: y + h,
+    maxZ: z + w / 2,
+  };
+}
+
+// ---- Voxel raycast (Amanatides & Woo) ----
+
+export interface RayHit {
+  x: number;
+  y: number;
+  z: number;
+  /** Face normal of the hit block. */
+  nx: number;
+  ny: number;
+  nz: number;
+  /** Hit distance */
+  dist: number;
+  block: number;
+  /** Exact hit position. */
+  px: number;
+  py: number;
+  pz: number;
+}
+
+export interface RayFilter {
+  /** Return true when this block should be hit. */
+  (id: number, x: number, y: number, z: number): boolean;
+}
+
+const defaultFilter: RayFilter = (id) => {
+  const d = blockDef(id);
+  return !!d && (d.solid || d.shape === "cross" || d.shape === "torch");
+};
+
+export function raycastVoxel(
+  world: PhysicsWorld,
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  maxDist: number,
+  filter: RayFilter = defaultFilter,
+): RayHit | null {
+  const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (len === 0) return null;
+  dx /= len;
+  dy /= len;
+  dz /= len;
+
+  let x = Math.floor(ox);
+  let y = Math.floor(oy);
+  let z = Math.floor(oz);
+  const stepX = dx > 0 ? 1 : -1;
+  const stepY = dy > 0 ? 1 : -1;
+  const stepZ = dz > 0 ? 1 : -1;
+  const tDeltaX = Math.abs(1 / dx);
+  const tDeltaY = Math.abs(1 / dy);
+  const tDeltaZ = Math.abs(1 / dz);
+  const fx = ox - x;
+  const fy = oy - y;
+  const fz = oz - z;
+  let tMaxX = dx > 0 ? (1 - fx) * tDeltaX : fx * tDeltaX;
+  let tMaxY = dy > 0 ? (1 - fy) * tDeltaY : fy * tDeltaY;
+  let tMaxZ = dz > 0 ? (1 - fz) * tDeltaZ : fz * tDeltaZ;
+  if (dx === 0) tMaxX = Infinity;
+  if (dy === 0) tMaxY = Infinity;
+  if (dz === 0) tMaxZ = Infinity;
+
+  let nx = 0;
+  let ny = 0;
+  let nz = 0;
+  let t = 0;
+  for (let i = 0; i < 512; i++) {
+    const id = world.getBlock(x, y, z);
+    if (filter(id, x, y, z)) {
+      return {
+        x,
+        y,
+        z,
+        nx,
+        ny,
+        nz,
+        dist: t,
+        block: id,
+        px: ox + dx * t,
+        py: oy + dy * t,
+        pz: oz + dz * t,
+      };
+    }
+    if (tMaxX < tMaxY && tMaxX < tMaxZ) {
+      t = tMaxX;
+      x += stepX;
+      tMaxX += tDeltaX;
+      nx = -stepX;
+      ny = 0;
+      nz = 0;
+    } else if (tMaxY < tMaxZ) {
+      t = tMaxY;
+      y += stepY;
+      tMaxY += tDeltaY;
+      nx = 0;
+      ny = -stepY;
+      nz = 0;
+    } else {
+      t = tMaxZ;
+      z += stepZ;
+      tMaxZ += tDeltaZ;
+      nx = 0;
+      ny = 0;
+      nz = -stepZ;
+    }
+    if (t > maxDist) break;
+    if (y < -2 || y > WORLD_HEIGHT + 2) break;
+  }
+  return null;
+}

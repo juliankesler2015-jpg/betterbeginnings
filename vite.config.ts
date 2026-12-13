@@ -15,4 +15,11 @@ export default defineConfig({
     // nitro/vite builds from this
     server: { entry: "server" },
   },
+  vite: {
+    // The sandbox preview proxies the dev server through a generated hostname;
+    // allow every host so the live preview can load.
+    server: {
+      allowedHosts: true,
+    },
+  },
 });
